@@ -1,0 +1,148 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { Book } from './types';
+import AdminPanel from './components/AdminPanel';
+import UserPanel from './components/UserPanel';
+import Header from './components/Header';
+import { BookOpenIcon } from './components/Icons';
+import { deletePdf, storePdf, initDB } from './idb';
+import { generatePdfPreview } from './utils/pdf';
+
+const getCurrentView = (): 'user' | 'admin' => {
+  return window.location.hash === '#/admin' ? 'admin' : 'user';
+};
+
+const App: React.FC = () => {
+  const [view, setView] = useState<'user' | 'admin'>(getCurrentView());
+  const [books, setBooks] = useState<Book[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+
+  useEffect(() => {
+    const handleHashChange = () => {
+      setView(getCurrentView());
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    initDB().catch(console.error);
+    try {
+      const storedBooks = localStorage.getItem('books');
+      if (storedBooks) {
+        const parsedBooks = JSON.parse(storedBooks).map((book: any) => ({
+            id: book.id,
+            title: book.title,
+        }));
+        setBooks(parsedBooks);
+      }
+    } catch (error) {
+      console.error("Failed to load books from localStorage", error);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  const persistBooks = (updatedBooks: Book[]) => {
+    try {
+      const booksToPersist = updatedBooks.map(({ id, title }) => ({ id, title }));
+      localStorage.setItem('books', JSON.stringify(booksToPersist));
+    } catch (error) {
+      console.error("Failed to save books to localStorage", error);
+    }
+  };
+
+  const addBook = useCallback(async (title: string, pdfFile: File) => {
+    try {
+      const previewBlob = await generatePdfPreview(pdfFile);
+      const id = Date.now().toString();
+      const newBook: Book = { title, id };
+
+      await storePdf(id, pdfFile, previewBlob);
+      
+      setBooks(prevBooks => {
+        const updatedBooks = [...prevBooks, newBook];
+        persistBooks(updatedBooks);
+        return updatedBooks;
+      });
+    } catch (error) {
+      console.error("Failed to add book:", error);
+      alert("Failed to process and save book. The PDF might be corrupted or unsupported.");
+    }
+  }, []);
+
+  const updateBook = useCallback(async (updatedBook: {id: string, title: string}, pdfFile?: File) => {
+    const updateMetadata = () => {
+        setBooks(prevBooks => {
+          const updatedBooks = prevBooks.map(book =>
+            book.id === updatedBook.id ? { ...book, title: updatedBook.title } : book
+          );
+          persistBooks(updatedBooks);
+          return updatedBooks;
+        });
+    };
+
+    if (pdfFile) {
+        try {
+            const previewBlob = await generatePdfPreview(pdfFile);
+            await storePdf(updatedBook.id, pdfFile, previewBlob);
+            updateMetadata();
+        } catch (error) {
+            console.error("Failed to update PDF:", error);
+            alert("Failed to process and update book PDF. Please try again.");
+        }
+    } else {
+        updateMetadata();
+    }
+  }, []);
+
+  const deleteBook = useCallback((bookId: string) => {
+    deletePdf(bookId)
+      .then(() => {
+        setBooks(prevBooks => {
+          const updatedBooks = prevBooks.filter(book => book.id !== bookId);
+          persistBooks(updatedBooks);
+          return updatedBooks;
+        });
+      })
+      .catch(error => {
+        console.error("Failed to delete PDF", error);
+        alert("Failed to delete book. Please try again.");
+      });
+  }, []);
+
+  const navigate = (targetView: 'user' | 'admin') => {
+    window.location.hash = targetView === 'admin' ? '/admin' : '/';
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-screen bg-primary">
+        <BookOpenIcon className="w-16 h-16 text-highlight animate-pulse" />
+        <h1 className="mt-4 text-2xl font-bold text-text-primary animate-pulse">READ ALONG</h1>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-primary font-sans">
+      <Header currentView={view} navigate={navigate} />
+      <main className="p-4 sm:p-6 lg:p-8">
+        {view === 'user' ? (
+          <UserPanel books={books} />
+        ) : (
+          <AdminPanel
+            books={books}
+            addBook={addBook}
+            updateBook={updateBook}
+            deleteBook={deleteBook}
+          />
+        )}
+      </main>
+    </div>
+  );
+};
+
+export default App;

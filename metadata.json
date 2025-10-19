@@ -1,0 +1,5 @@
+{
+  "name": "READ ALONG",
+  "description": "A book reading application where admins can upload and manage PDF books, and users can browse, search, and read them.",
+  "requestFramePermissions": []
+}
